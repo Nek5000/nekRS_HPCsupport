@@ -1,0 +1,62 @@
+#!/bin/bash
+set -e
+
+#--------------------------------------
+: ${QUEUE:="general"} # general, preemptable, preemptable_low
+: ${NEKRS_JITC_NTHREADS:=8}
+#--------------------------------------
+
+source $NEKRS_HOME/bin/nrsqsub_utils
+setup $# 1
+
+gpu_per_node=8
+cores_per_task=8
+let nn=$nodes*$gpu_per_node
+let ntasks=nn
+backend=CUDA
+
+chk_case $ntasks
+
+mpi_args="--mca pml ob1 --mca btl self,sm,tcp --mca mtl ^ofi"
+mpi_args+=" --mca btl_tcp_if_include ibs2"
+mpi_args+=" --prtemca oob_tcp_if_include ibs2"
+
+#--------------------------------------
+# Generate the submission script
+SFILE=s.bin
+echo "#!/bin/bash" > $SFILE
+echo "#SBATCH --wckey=$PROJ_ID" >>$SFILE
+echo "#SBATCH -J $jobname" >>$SFILE
+echo "#SBATCH -o %x-%j.out" >>$SFILE
+echo "#SBATCH -t ${time}:00" >>$SFILE
+echo "#SBATCH -N $qnodes" >>$SFILE
+echo "#SBATCH -p $QUEUE" >>$SFILE
+echo "#SBATCH --ntasks-per-node=$gpu_per_node" >>$SFILE
+echo "#SBATCH --cpus-per-task=$cores_per_task" >>$SFILE
+echo "#SBATCH --gpus-per-node=$gpu_per_node" >>$SFILE
+
+echo "module load cuda/13.4.2-iczm gcc/14.3.1 cmake/4.4.3 openmpi/5.0.10_gcc14.3.1" >>$SFILE
+echo "module list" >>$SFILE
+
+echo "nvidia-smi" >>$SFILE
+echo "ulimit -s unlimited " >>$SFILE
+
+echo "export NEKRS_HOME=$NEKRS_HOME" >>$SFILE
+
+if [ $RUN_ONLY -eq 0 ]; then
+  echo -e "\n# precompilation" >>$SFILE
+  if [ $NEKRS_JITC_NTHREADS -gt 1 ]; then
+    echo "export NEKRS_JITC_NTHREADS=$NEKRS_JITC_NTHREADS" >> $SFILE
+  fi
+  CMD_build="mpiexec -n $gpu_per_node --map-by ppr:$gpu_per_node:node:PE=$cores_per_task --bind-to core $mpi_args $bin --backend $backend --setup \$case_tmp $extra_args --build-only \$ntasks_tmp"
+  add_build_CMD "$SFILE" "$CMD_build" "$ntasks"
+  echo "unset NEKRS_JITC_NTHREADS" >> $SFILE
+fi
+
+if [ $BUILD_ONLY -eq 0 ]; then
+  link_neknek_logfile "$SFILE"
+  echo -e "\n# actual run" >>$SFILE
+  echo "mpiexec -n $ntasks --map-by ppr:$gpu_per_node:node:PE=$cores_per_task --bind-to core $mpi_args $bin --backend $backend --setup $case $extra_args" >>$SFILE
+fi
+
+sbatch $SFILE
