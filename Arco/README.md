@@ -1,3 +1,7 @@
+# INL / Arco
+
+20 nodes of 8 NVIDIA H200, 64 CPU cores.
+
 ## Install
 
 You may need to apply a fix to your nekRS checkout for newer cmake (4.4+):
